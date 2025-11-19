@@ -1,30 +1,98 @@
 # 第七部分：安全機制實作 🔒
 
-## 7.1 Spring Security 配置
+## 什麼是 Web 安全？
+
+Web 應用的安全性包含：
+- **認證（Authentication）**：你是誰？驗證使用者身份
+- **授權（Authorization）**：你能做什麼？檢查使用者權限
+- **資料保護**：防止 SQL Injection、XSS、CSRF 等攻擊
+
+## 7.1 深入理解：Spring Security
+
+### Spring Security 是什麼？
+
+Spring Security 是 Spring 生態系的安全框架，提供：
+- 認證機制（OAuth2、JWT、Form Login 等）
+- 授權控制（URL、方法級別）
+- 常見攻擊防護（CSRF、XSS、Session Fixation）
+
+### Spring Security 的工作原理
+
+```
+HTTP 請求
+    ↓
+┌──────────────────────────────────────┐
+│   Security Filter Chain              │
+│                                      │
+│  Filter 1: CSRF Token 驗證           │
+│         ↓                            │
+│  Filter 2: 認證（Authentication）     │
+│         ↓                            │
+│  Filter 3: 授權（Authorization）      │
+│         ↓                            │
+│  Filter 4: Exception Handling        │
+│                                      │
+└──────────────────────────────────────┘
+    ↓
+到達 Controller
+```
 
 ### 生產環境配置
 
 ```java
 // 檔案：configs/ProductionConfiguration.java
 @Configuration
-@Profile("prod")
-@EnableWebSecurity
-@EnableMethodSecurity(prePostEnabled = true, securedEnabled = true)
+@Profile("prod")                                    // 只在生產環境啟用
+@EnableWebSecurity                                  // 啟用 Spring Security
+@EnableMethodSecurity(prePostEnabled = true)        // 啟用方法級安全
 public class ProductionConfiguration {
-    
+
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
-        http.csrf(AbstractHttpConfigurer::disable);  // 停用 CSRF
-        
-        http.authorizeHttpRequests(auth -> 
-            auth.requestMatchers("/api/healthcheck").permitAll()
-                .anyRequest().authenticated()
+
+        // 1️⃣ 停用 CSRF（適用於 REST API）
+        http.csrf(AbstractHttpConfigurer::disable);
+        // 為什麼？因為 REST API 通常使用 Token，不需要 CSRF Token
+
+        // 2️⃣ 配置 URL 權限
+        http.authorizeHttpRequests(auth ->
+            auth.requestMatchers("/api/healthcheck").permitAll()  // 健康檢查無需認證
+                .anyRequest().authenticated()                     // 其他 API 需要認證
         );
-        
-        http.oauth2Login(Customizer.withDefaults());  // OAuth2 登入
-        
+
+        // 3️⃣ 啟用 OAuth2 登入
+        http.oauth2Login(Customizer.withDefaults());
+        // 使用 GitHub OAuth2 進行認證
+
         return http.build();
     }
+}
+```
+
+### URL 權限配置的更多範例
+
+```java
+@Bean
+public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
+
+    http.authorizeHttpRequests(auth -> auth
+
+        // 公開端點（無需認證）
+        .requestMatchers("/api/healthcheck").permitAll()
+        .requestMatchers("/api/public/**").permitAll()
+
+        // 特定角色才能訪問
+        .requestMatchers("/api/admin/**").hasRole("ADMIN")
+        .requestMatchers("/api/moderator/**").hasAnyRole("ADMIN", "MODERATOR")
+
+        // 特定權限才能訪問
+        .requestMatchers("/api/notes/delete/**").hasAuthority("DELETE_NOTE")
+
+        // 其他請求需要認證
+        .anyRequest().authenticated()
+    );
+
+    return http.build();
 }
 ```
 

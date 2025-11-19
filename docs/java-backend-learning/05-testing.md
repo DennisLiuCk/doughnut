@@ -284,6 +284,464 @@ void clozeDescription(String title, String details, String expected) {
 }
 ```
 
+## 5.7 測試驅動開發（TDD）
+
+### 什麼是 TDD？
+
+**Test-Driven Development**（測試驅動開發）是一種開發方法論，核心思想是：
+
+```
+先寫測試 → 寫程式碼 → 重構
+```
+
+### TDD 的三個步驟（紅燈-綠燈-重構）
+
+```
+🔴 Red（紅燈）：寫一個會失敗的測試
+    ↓
+🟢 Green（綠燈）：寫最少的程式碼讓測試通過
+    ↓
+🔵 Refactor（重構）：改善程式碼品質，保持測試通過
+    ↓
+重複
+```
+
+### 實際範例：使用 TDD 開發筆記功能
+
+#### 步驟 1：🔴 紅燈 - 寫測試
+
+```java
+@Test
+void shouldCreateNoteWithTitle() {
+    // Given
+    String title = "My First Note";
+
+    // When
+    Note note = noteService.createNote(title);
+
+    // Then
+    assertThat(note.getTitle(), equalTo(title));
+    assertThat(note.getId(), notNullValue());
+}
+```
+
+**執行測試** → 失敗（因為 `createNote` 方法還不存在）
+
+#### 步驟 2：🟢 綠燈 - 最小實作
+
+```java
+// NoteService.java
+public Note createNote(String title) {
+    Note note = new Note();
+    note.setTitle(title);
+    note.setId(1);  // 暫時寫死，只為了讓測試通過
+    return note;
+}
+```
+
+**執行測試** → 通過 ✅
+
+#### 步驟 3：🔵 重構 - 改善程式碼
+
+```java
+// 改用資料庫儲存
+public Note createNote(String title) {
+    Note note = new Note();
+    note.setTitle(title);
+    note.setCreatedAt(new Timestamp(System.currentTimeMillis()));
+    return noteRepository.save(note);  // 正確的實作
+}
+```
+
+**執行測試** → 仍然通過 ✅
+
+#### 步驟 4：繼續新增測試
+
+```java
+@Test
+void shouldNotCreateNoteWithEmptyTitle() {
+    // 測試邊界條件
+    assertThrows(IllegalArgumentException.class,
+        () -> noteService.createNote(""));
+}
+
+@Test
+void shouldNotCreateNoteWithNullTitle() {
+    assertThrows(IllegalArgumentException.class,
+        () -> noteService.createNote(null));
+}
+```
+
+### TDD 的好處
+
+1. **更好的設計** ⭐⭐⭐
+   - 先想測試，會設計更好的 API
+   - 避免不必要的複雜性
+
+2. **即時回饋**
+   - 立即知道程式碼是否正確
+   - 不需要等到整合測試才發現問題
+
+3. **活的文件**
+   - 測試就是使用範例
+   - 展示如何使用你的程式碼
+
+4. **重構信心**
+   - 有測試保護，敢於重構
+   - 改進程式碼不怕弄壞功能
+
+5. **減少除錯時間**
+   - 問題及早發現
+   - 測試失敗直接指向問題所在
+
+### TDD 常見誤區
+
+❌ **誤區 1**：TDD 會讓開發變慢
+✅ **事實**：長期來看更快，因為減少除錯和重工時間
+
+❌ **誤區 2**：要達到 100% 覆蓋率
+✅ **事實**：專注於重要的業務邏輯，不追求絕對數字
+
+❌ **誤區 3**：所有測試都要先寫
+✅ **事實**：核心邏輯使用 TDD，簡單的 getter/setter 可以跳過
+
+## 5.8 測試覆蓋率
+
+### 什麼是測試覆蓋率？
+
+測試覆蓋率 = (被測試執行的程式碼行數 / 總程式碼行數) × 100%
+
+### 覆蓋率類型
+
+1. **行覆蓋率（Line Coverage）**
+   - 測試執行過哪些程式碼行
+
+2. **分支覆蓋率（Branch Coverage）**
+   - 測試執行過哪些 if/else 分支
+
+3. **方法覆蓋率（Method Coverage）**
+   - 測試呼叫過哪些方法
+
+### 使用 JaCoCo 測量覆蓋率
+
+**加入 Gradle 設定**：
+
+```gradle
+plugins {
+    id 'jacoco'
+}
+
+jacoco {
+    toolVersion = "0.8.10"
+}
+
+test {
+    finalizedBy jacocoTestReport
+}
+
+jacocoTestReport {
+    reports {
+        xml.required = true
+        html.required = true
+    }
+}
+```
+
+**執行覆蓋率測試**：
+
+```bash
+./gradlew test jacocoTestReport
+
+# 查看報告
+open build/reports/jacoco/test/html/index.html
+```
+
+### 覆蓋率目標
+
+| 程式碼類型 | 建議覆蓋率 | 原因 |
+|-----------|----------|------|
+| Controller | 60-70% | 整合測試成本高 |
+| Service | 80-90% | 核心業務邏輯 |
+| Repository | 50-60% | Spring Data JPA 自動實作 |
+| Model/Entity | 30-40% | 簡單的 getter/setter |
+| Utility | 90-100% | 純函數，容易測試 |
+
+**重要觀念**：
+> 高覆蓋率不等於高品質！重點是測試的品質，不是數量。
+
+### 實用的測試覆蓋率檢查
+
+```gradle
+jacocoTestCoverageVerification {
+    violationRules {
+        rule {
+            limit {
+                minimum = 0.80  // 80% 覆蓋率
+            }
+        }
+
+        rule {
+            element = 'CLASS'
+            includes = ['com.odde.doughnut.services.*']
+            limit {
+                minimum = 0.90  // Service 層要求 90%
+            }
+        }
+    }
+}
+
+check.dependsOn jacocoTestCoverageVerification
+```
+
+## 5.9 測試最佳實踐
+
+### 1. Given-When-Then 模式
+
+```java
+@Test
+void shouldReturnUserWhenIdExists() {
+    // Given（準備）- 設定測試環境
+    User user = makeMe.aUser().withName("Alice").please();
+
+    // When（執行）- 執行要測試的操作
+    User found = userService.findById(user.getId());
+
+    // Then（驗證）- 確認結果
+    assertThat(found.getName(), equalTo("Alice"));
+}
+```
+
+### 2. 測試命名規範
+
+```java
+// ✅ 好的命名 - 描述行為和預期結果
+@Test
+void shouldThrowExceptionWhenCreatingNoteWithEmptyTitle()
+
+@Test
+void shouldReturnEmptyListWhenUserHasNoNotes()
+
+@Test
+void shouldUpdateNoteTitleSuccessfully()
+
+// ❌ 不好的命名 - 不知道在測試什麼
+@Test
+void test1()
+
+@Test
+void testNote()
+
+@Test
+void create()
+```
+
+### 3. 一個測試只測一件事
+
+```java
+// ❌ 不好 - 測試太多東西
+@Test
+void testNoteOperations() {
+    Note note = noteService.createNote("Title");
+    note.setDetails("Details");
+    noteService.update(note);
+    noteService.delete(note);
+    // 太多操作，失敗時不知道哪裡錯
+}
+
+// ✅ 好 - 分開測試
+@Test
+void shouldCreateNote() {
+    Note note = noteService.createNote("Title");
+    assertThat(note.getId(), notNullValue());
+}
+
+@Test
+void shouldUpdateNoteDetails() {
+    Note note = makeMe.aNote().please();
+    note.setDetails("New Details");
+    noteService.update(note);
+    assertThat(note.getDetails(), equalTo("New Details"));
+}
+```
+
+### 4. 測試要獨立且可重複
+
+```java
+// ❌ 不好 - 測試互相依賴
+static Note sharedNote;
+
+@Test
+void test1_createNote() {
+    sharedNote = noteService.createNote("Title");
+}
+
+@Test
+void test2_updateNote() {
+    sharedNote.setTitle("New Title");  // 依賴 test1
+}
+
+// ✅ 好 - 每個測試獨立
+@Test
+void shouldUpdateNote() {
+    Note note = makeMe.aNote().please();  // 自己建立測試資料
+    note.setTitle("New Title");
+    noteService.update(note);
+}
+```
+
+### 5. 使用有意義的斷言訊息
+
+```java
+// ✅ 好 - 失敗時有清楚的訊息
+assertThat("筆記標題應該被更新",
+    note.getTitle(), equalTo("New Title"));
+
+assertEquals("User count should match",
+    expectedCount, actualCount);
+```
+
+### 6. 測試邊界條件
+
+```java
+@Test
+void shouldHandleEdgeCases() {
+    // 測試空字串
+    assertThrows(Exception.class, () -> service.process(""));
+
+    // 測試 null
+    assertThrows(Exception.class, () -> service.process(null));
+
+    // 測試極大值
+    service.process("x".repeat(1000));
+
+    // 測試極小值
+    service.process("a");
+}
+```
+
+### 7. 避免測試實作細節
+
+```java
+// ❌ 不好 - 測試實作細節
+@Test
+void shouldCallRepositorySaveMethod() {
+    noteService.createNote("Title");
+    verify(repository).save(any());  // 測試實作，不是行為
+}
+
+// ✅ 好 - 測試行為結果
+@Test
+void shouldPersistNoteToDatabase() {
+    Note note = noteService.createNote("Title");
+    Note found = noteRepository.findById(note.getId()).get();
+    assertThat(found, notNullValue());  // 驗證實際結果
+}
+```
+
+## 5.10 何時該寫什麼類型的測試？
+
+### 決策樹
+
+```
+需要測試的功能
+    │
+    ├─ 純邏輯運算、無依賴？
+    │   → 單元測試
+    │
+    ├─ 需要與資料庫互動？
+    │   → 整合測試（@SpringBootTest + @Transactional）
+    │
+    ├─ 需要測試 HTTP API？
+    │   → 整合測試 + MockMvc
+    │
+    ├─ 需要測試完整流程（前後端）？
+    │   → E2E 測試
+    │
+    └─ 性能相關？
+        → 效能測試（JMeter, Gatling）
+```
+
+### 測試金字塔策略
+
+本專案的測試分布：
+
+```
+          /\
+         /E2E\      10% - 慢但全面
+        /------\
+       /整合測試\    60% - 測試元件互動
+      /----------\
+     /  單元測試  \   30% - 快速回饋
+    /--------------\
+```
+
+## 5.11 常見測試錯誤
+
+### 錯誤 1：測試過於脆弱
+
+```java
+// ❌ 脆弱 - 任何順序改變都會失敗
+@Test
+void shouldReturnAllUsers() {
+    List<User> users = userService.findAll();
+    assertThat(users.get(0).getName(), equalTo("Alice"));
+    assertThat(users.get(1).getName(), equalTo("Bob"));
+}
+
+// ✅ 強健 - 不依賴順序
+@Test
+void shouldReturnAllUsers() {
+    List<User> users = userService.findAll();
+    assertThat(users, hasSize(2));
+    assertThat(users, hasItem(hasProperty("name", equalTo("Alice"))));
+}
+```
+
+### 錯誤 2：過度 Mock
+
+```java
+// ❌ 過度 Mock - 幾乎什麼都沒測試
+@Test
+void test() {
+    when(repository.findById(1)).thenReturn(Optional.of(user));
+    when(user.getName()).thenReturn("Alice");
+    when(service.process(user)).thenReturn("OK");
+    // 全部都是 mock，沒有真實邏輯
+}
+
+// ✅ 適度 Mock - 只 mock 外部依賴
+@Test
+void shouldProcessUser() {
+    User realUser = new User("Alice");  // 真實物件
+    when(externalApiClient.validate(realUser))
+        .thenReturn(true);  // 只 mock 外部 API
+    String result = service.process(realUser);
+    assertThat(result, equalTo("OK"));
+}
+```
+
+### 錯誤 3：測試中有複雜邏輯
+
+```java
+// ❌ 測試太複雜
+@Test
+void test() {
+    for (int i = 0; i < 10; i++) {
+        if (i % 2 == 0) {
+            // 複雜的邏輯
+        }
+    }
+    // 測試本身需要測試！
+}
+
+// ✅ 測試簡單直接
+@Test
+void shouldProcessEvenNumbers() {
+    int result = service.processEvenNumbers(Arrays.asList(2, 4, 6));
+    assertThat(result, equalTo(12));
+}
+```
+
 ## 下一步
 
 👉 [第六部分：設計模式應用](06-design-patterns.md)

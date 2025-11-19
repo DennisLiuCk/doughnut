@@ -469,7 +469,452 @@ public class FlyWayFreeVersionRealMigration {
 }
 ```
 
-## 3.5 JPA 進階功能
+## 3.5 深入理解：JPA 實體生命週期與 Session 管理
+
+### JPA 實體的四種狀態
+
+JPA 實體在其生命週期中會經歷四種狀態：
+
+```
+┌──────────────┐
+│   Transient  │  暫態（新建）
+│  (New)       │  - 剛用 new 建立
+│              │  - 還沒有 ID
+└──────────────┘  - 不在 Session 中
+       │
+       │ persist()
+       ↓
+┌──────────────┐
+│   Persistent │  持久態（受管理）
+│  (Managed)   │  - 有 ID
+│              │  - 在 Session 中
+└──────────────┘  - 變更會同步到 DB
+       │
+       │ detach() / clear() / close()
+       ↓
+┌──────────────┐
+│   Detached   │  遊離態（分離）
+│              │  - 有 ID
+│              │  - 不在 Session 中
+└──────────────┘  - 變更不會同步
+       │
+       │ remove()
+       ↓
+┌──────────────┐
+│   Removed    │  刪除態
+│              │  - 標記為刪除
+└──────────────┘  - commit 時從 DB 刪除
+```
+
+### 實體狀態轉換的實際範例
+
+```java
+@Service
+public class NoteLifecycleDemo {
+
+    @Autowired private EntityManager entityManager;
+    @Autowired private NoteRepository noteRepository;
+
+    @Transactional
+    public void demonstrateLifecycle() {
+
+        // 1️⃣ Transient（暫態）- 剛建立的物件
+        Note note = new Note();
+        note.setTitle("My Note");
+        System.out.println("是否在 Session 中: " + entityManager.contains(note));
+        // 輸出：false
+        // note 沒有 ID，任何變更不會影響資料庫
+
+        // 2️⃣ Persistent（持久態）- 儲存到資料庫
+        entityManager.persist(note);
+        System.out.println("是否在 Session 中: " + entityManager.contains(note));
+        // 輸出：true
+        // note 現在有 ID，被 Session 管理
+
+        // ⚡ 重要：在持久態時，任何變更會自動同步
+        note.setTitle("Updated Title");
+        // 不需要呼叫 save()！
+        // 在 Transaction commit 時，Hibernate 會自動執行 UPDATE
+
+        // 檢查是否有待執行的變更
+        boolean hasPendingChanges = entityManager.unwrap(Session.class).isDirty();
+        System.out.println("有待執行的變更: " + hasPendingChanges);  // true
+
+        // 3️⃣ Detached（遊離態）- 從 Session 移除
+        entityManager.detach(note);
+        System.out.println("是否在 Session 中: " + entityManager.contains(note));
+        // 輸出：false
+
+        // 現在變更不會同步
+        note.setTitle("This will NOT be saved");
+        // Transaction commit 時不會執行 UPDATE
+
+        // 4️⃣ 重新附加到 Session
+        note = entityManager.merge(note);  // 回到 Persistent 狀態
+        System.out.println("是否在 Session 中: " + entityManager.contains(note));
+        // 輸出：true
+
+        // 5️⃣ Removed（刪除態）
+        entityManager.remove(note);
+        // Transaction commit 時會執行 DELETE
+    }
+}
+```
+
+### 深入理解：Hibernate Session 管理
+
+#### 什麼是 Session？
+
+Hibernate Session 是：
+- 資料庫連接的抽象
+- 實體的一級快取
+- 追蹤實體變更的機制
+
+```
+┌────────────────────────────────────────────┐
+│           Hibernate Session                │
+│                                            │
+│  ┌──────────────────────────────────┐    │
+│  │    一級快取 (First-Level Cache)   │    │
+│  │                                   │    │
+│  │  Note(id=1) ───→ [快取的物件]     │    │
+│  │  User(id=5) ───→ [快取的物件]     │    │
+│  │                                   │    │
+│  └──────────────────────────────────┘    │
+│                                            │
+│  ┌──────────────────────────────────┐    │
+│  │    Dirty Checking                 │    │
+│  │    (追蹤物件變更)                  │    │
+│  │                                   │    │
+│  │  Note(id=1): title 改變了         │    │
+│  │  → 需要執行 UPDATE                 │    │
+│  └──────────────────────────────────┘    │
+│                                            │
+└────────────────────────────────────────────┘
+                    ↓
+            Transaction commit
+                    ↓
+         ┌──────────────────┐
+         │  執行 SQL：       │
+         │  UPDATE note...  │
+         └──────────────────┘
+```
+
+#### Session 的作用域
+
+```java
+// ❌ 錯誤的做法：Session 已關閉
+@Service
+public class BadNoteService {
+
+    @Transactional
+    public Note getNote(Integer id) {
+        return noteRepository.findById(id).get();
+    }  // ⚠️ @Transactional 方法結束，Session 關閉
+
+    public void printNoteDetails(Integer id) {
+        Note note = getNote(id);
+        // ❌ Session 已關閉
+        note.getNotebook().getTitle();  // LazyInitializationException!
+    }
+}
+
+// ✅ 正確的做法：在 Session 內完成所有操作
+@Service
+public class GoodNoteService {
+
+    @Transactional
+    public void printNoteDetails(Integer id) {
+        Note note = noteRepository.findById(id).get();
+        // ✅ Session 還開著
+        String notebookTitle = note.getNotebook().getTitle();
+        System.out.println(notebookTitle);
+    }  // Session 關閉，但已經載入所需資料
+}
+```
+
+### 深入理解：事務管理（Transaction Management）
+
+#### 什麼是事務（Transaction）？
+
+事務是一組資料庫操作，要嘛全部成功，要嘛全部失敗。
+
+**ACID 特性**：
+
+| 特性 | 說明 | 範例 |
+|------|------|------|
+| **A**tomicity（原子性） | 全部成功或全部失敗 | 轉帳：扣款和存款必須都成功 |
+| **C**onsistency（一致性） | 資料保持一致狀態 | 餘額總和不變 |
+| **I**solation（隔離性） | 事務之間互不影響 | 兩個人同時轉帳不會衝突 |
+| **D**urability（持久性） | 提交後永久保存 | 系統崩潰後資料仍在 |
+
+#### @Transactional 的工作原理
+
+```java
+@Service
+public class NoteService {
+
+    @Autowired private NoteRepository noteRepository;
+    @Autowired private LogRepository logRepository;
+
+    @Transactional  // ⭐ Spring AOP 魔法
+    public void createNoteWithLog(String title) {
+        // 1. Spring 開始事務：BEGIN TRANSACTION
+
+        Note note = new Note();
+        note.setTitle(title);
+        noteRepository.save(note);
+        // 執行：INSERT INTO note (title) VALUES (?)
+
+        Log log = new Log();
+        log.setMessage("Created note: " + title);
+        logRepository.save(log);
+        // 執行：INSERT INTO log (message) VALUES (?)
+
+        // 2. 方法正常結束：COMMIT
+        //    - 所有變更永久保存到資料庫
+        //    - Session 關閉
+    }
+}
+
+// 如果發生異常會怎樣？
+@Transactional
+public void createNoteWithError(String title) {
+    Note note = new Note();
+    note.setTitle(title);
+    noteRepository.save(note);  // INSERT 已執行（但還沒 COMMIT）
+
+    if (title.contains("error")) {
+        throw new RuntimeException("Error!");
+        // 3. 拋出異常：ROLLBACK
+        //    - 回滾所有變更
+        //    - note 不會被儲存到資料庫
+    }
+}
+```
+
+#### 事務傳播行為（Transaction Propagation）
+
+```java
+@Service
+public class NoteService {
+
+    @Autowired private LogService logService;
+
+    // 場景 1：預設行為（REQUIRED）
+    @Transactional
+    public void createNoteWithLog(String title) {
+        Note note = createNote(title);
+        logService.log("Created: " + title);  // 使用相同的事務
+    }
+}
+
+@Service
+public class LogService {
+
+    // REQUIRED（預設）：如果已有事務，就加入；否則新建
+    @Transactional(propagation = Propagation.REQUIRED)
+    public void log(String message) {
+        Log log = new Log();
+        log.setMessage(message);
+        logRepository.save(log);
+    }
+
+    // REQUIRES_NEW：總是新建事務（獨立的事務）
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void logIndependent(String message) {
+        // 即使外部事務失敗，這個 log 仍會被儲存
+        Log log = new Log();
+        log.setMessage(message);
+        logRepository.save(log);
+    }
+}
+```
+
+**傳播行為對照表**：
+
+| 傳播行為 | 說明 | 使用場景 |
+|---------|------|---------|
+| `REQUIRED`（預設） | 有事務就加入，沒有就新建 | 大部分情況 |
+| `REQUIRES_NEW` | 總是新建獨立事務 | 審計日誌（不應受主事務影響） |
+| `SUPPORTS` | 有事務就加入，沒有就不用 | 唯讀操作 |
+| `NOT_SUPPORTED` | 不在事務中執行 | 長時間操作 |
+| `MANDATORY` | 必須在事務中，否則拋出異常 | 確保在事務中執行 |
+| `NEVER` | 不能在事務中，否則拋出異常 | - |
+
+#### 事務回滾規則
+
+```java
+@Service
+public class NoteService {
+
+    // 預設：RuntimeException 和 Error 會回滾
+    @Transactional
+    public void create1(String title) {
+        noteRepository.save(new Note(title));
+        throw new RuntimeException();  // ✅ 回滾
+    }
+
+    // checked exception 預設不回滾！
+    @Transactional
+    public void create2(String title) throws Exception {
+        noteRepository.save(new Note(title));
+        throw new Exception();  // ❌ 不回滾（note 仍會被儲存）
+    }
+
+    // 自訂回滾規則
+    @Transactional(rollbackFor = Exception.class)
+    public void create3(String title) throws Exception {
+        noteRepository.save(new Note(title));
+        throw new Exception();  // ✅ 回滾
+    }
+
+    // 指定不回滾的異常
+    @Transactional(noRollbackFor = IllegalArgumentException.class)
+    public void create4(String title) {
+        noteRepository.save(new Note(title));
+        throw new IllegalArgumentException();  // ❌ 不回滾
+    }
+}
+```
+
+#### @Transactional 的常見陷阱
+
+**陷阱 1：在同一個類別內部呼叫**
+
+```java
+@Service
+public class NoteService {
+
+    // ❌ 不會有事務！
+    public void publicMethod() {
+        this.transactionalMethod();  // 直接呼叫，繞過 AOP 代理
+    }
+
+    @Transactional
+    private void transactionalMethod() {
+        // 事務不會生效！
+    }
+}
+
+// ✅ 解決方案：通過 Spring 代理呼叫
+@Service
+public class NoteService {
+
+    @Autowired private NoteService self;  // 注入自己
+
+    public void publicMethod() {
+        self.transactionalMethod();  // 通過代理呼叫
+    }
+
+    @Transactional
+    public void transactionalMethod() {
+        // 事務正常工作
+    }
+}
+```
+
+**陷阱 2：在 private 方法上使用**
+
+```java
+@Service
+public class NoteService {
+
+    // ❌ 不會生效（Spring AOP 無法代理 private 方法）
+    @Transactional
+    private void createNote() {
+        // ...
+    }
+
+    // ✅ 必須是 public
+    @Transactional
+    public void createNote() {
+        // ...
+    }
+}
+```
+
+**陷阱 3：捕獲異常但不重新拋出**
+
+```java
+@Service
+public class NoteService {
+
+    // ❌ 事務不會回滾
+    @Transactional
+    public void createNote(String title) {
+        try {
+            noteRepository.save(new Note(title));
+            throw new RuntimeException("Error!");
+        } catch (Exception e) {
+            // 異常被捕獲，Spring 認為方法正常結束
+            // 事務會 COMMIT！
+        }
+    }
+
+    // ✅ 重新拋出異常
+    @Transactional
+    public void createNoteCorrect(String title) {
+        try {
+            noteRepository.save(new Note(title));
+            someOperationThatMightFail();
+        } catch (Exception e) {
+            log.error("Failed to create note", e);
+            throw e;  // 重新拋出，讓 Spring 回滾事務
+        }
+    }
+}
+```
+
+### 實戰技巧：如何除錯事務問題
+
+#### 1. 啟用事務日誌
+
+```yaml
+# application.yml
+logging:
+  level:
+    org.springframework.transaction: DEBUG
+    org.springframework.orm.jpa: DEBUG
+    org.hibernate.SQL: DEBUG
+    org.hibernate.type.descriptor.sql.BasicBinder: TRACE
+```
+
+**日誌輸出範例**：
+```
+Creating new transaction: PROPAGATION_REQUIRED
+Opened new EntityManager
+Exposing JPA transaction as JDBC
+Committing JPA transaction on EntityManager
+Closing JPA EntityManager
+```
+
+#### 2. 使用 TransactionSynchronizationManager
+
+```java
+@Service
+public class NoteService {
+
+    @Transactional
+    public void createNote(String title) {
+        // 檢查是否在事務中
+        boolean isActive = TransactionSynchronizationManager.isActualTransactionActive();
+        System.out.println("是否在事務中: " + isActive);
+
+        // 取得當前事務名稱
+        String txName = TransactionSynchronizationManager.getCurrentTransactionName();
+        System.out.println("事務名稱: " + txName);
+
+        // 檢查是否唯讀
+        boolean isReadOnly = TransactionSynchronizationManager.isCurrentTransactionReadOnly();
+        System.out.println("是否唯讀: " + isReadOnly);
+
+        noteRepository.save(new Note(title));
+    }
+}
+```
+
+## 3.5.1 JPA 進階功能
 
 ### 嵌入式物件（@Embeddable）
 
@@ -602,9 +1047,13 @@ noteRepository.save(note2);  // 拋出 OptimisticLockException
 
 ### N+1 查詢問題
 
-**問題**：
+#### 什麼是 N+1 問題？
+
+N+1 查詢問題是 ORM 框架中最常見的效能問題之一。
+
+**問題場景**：
 ```java
-// 查詢所有 Notebook
+// 查詢所有 Notebook（1 個查詢）
 List<Notebook> notebooks = notebookRepository.findAll();
 
 // 對每個 Notebook 查詢其 Notes - 產生 N 個額外查詢！
@@ -613,47 +1062,336 @@ for (Notebook notebook : notebooks) {
 }
 ```
 
-**解決方案 1：JOIN FETCH**
-```java
-@Query("SELECT n FROM Notebook n JOIN FETCH n.notes")
-List<Notebook> findAllWithNotes();
+**實際執行的 SQL**：
+```sql
+-- 第 1 個查詢
+SELECT * FROM notebook;  -- 假設返回 100 筆
+
+-- 接下來的 100 個查詢（N=100）
+SELECT * FROM note WHERE notebook_id = 1;
+SELECT * FROM note WHERE notebook_id = 2;
+SELECT * FROM note WHERE notebook_id = 3;
+...
+SELECT * FROM note WHERE notebook_id = 100;
+
+總共：1 + 100 = 101 個查詢！
 ```
 
-**解決方案 2：EntityGraph**
-```java
-@EntityGraph(attributePaths = {"notes"})
-List<Notebook> findAll();
+**視覺化說明**：
+
+```
+你的程式碼                        實際資料庫查詢
+────────────                      ──────────────
+
+notebooks = findAll()      ──→    SELECT * FROM notebook
+                                  返回：[notebook1, notebook2, notebook3]
+
+for notebook in notebooks:
+
+  notebook1.getNotes()     ──→    SELECT * FROM note WHERE notebook_id=1
+
+  notebook2.getNotes()     ──→    SELECT * FROM note WHERE notebook_id=2
+
+  notebook3.getNotes()     ──→    SELECT * FROM note WHERE notebook_id=3
+
+問題：如果有 1000 個 notebook，就會執行 1001 次查詢！
 ```
 
-### 延遲載入 vs 急切載入
+#### 解決方案 1：JOIN FETCH
+
+使用 JPQL 的 `JOIN FETCH` 一次載入所有關聯資料：
 
 ```java
-// 延遲載入（預設for @OneToMany, @ManyToMany）
-@OneToMany(fetch = FetchType.LAZY)
-private List<Note> notes;  // 訪問時才查詢
+public interface NotebookRepository extends CrudRepository<Notebook, Integer> {
 
-// 急切載入（預設 for @ManyToOne, @OneToOne）
-@ManyToOne(fetch = FetchType.EAGER)
-private User creator;  // 立即查詢
+    @Query("SELECT n FROM Notebook n JOIN FETCH n.notes")
+    List<Notebook> findAllWithNotes();
+}
+
+// 使用
+List<Notebook> notebooks = notebookRepository.findAllWithNotes();
+for (Notebook notebook : notebooks) {
+    List<Note> notes = notebook.getNotes();  // 不會觸發查詢，已經載入！
+}
 ```
+
+**執行的 SQL**（只有 1 個查詢）：
+```sql
+SELECT n.*, note.*
+FROM notebook n
+LEFT JOIN note ON note.notebook_id = n.id
+```
+
+#### 解決方案 2：EntityGraph
+
+使用 `@EntityGraph` 註解：
+
+```java
+public interface NotebookRepository extends CrudRepository<Notebook, Integer> {
+
+    @EntityGraph(attributePaths = {"notes"})
+    List<Notebook> findAll();
+
+    // 載入多層關聯
+    @EntityGraph(attributePaths = {"notes", "notes.creator"})
+    List<Notebook> findAllWithNotesAndCreators();
+}
+```
+
+#### 如何檢測 N+1 問題？
+
+**方法 1：啟用 SQL 日誌**
+
+```yaml
+# application.yml
+spring:
+  jpa:
+    show-sql: true  # 顯示 SQL
+    properties:
+      hibernate:
+        format_sql: true  # 格式化 SQL
+        use_sql_comments: true  # 顯示註解
+```
+
+**方法 2：使用 Hibernate Statistics**
+
+```java
+@Configuration
+public class HibernateConfig {
+    @Bean
+    public HibernatePropertiesCustomizer hibernateStatistics() {
+        return (properties) -> {
+            properties.put("hibernate.generate_statistics", "true");
+        };
+    }
+}
+
+// 在程式碼中檢查
+Statistics stats = entityManager.unwrap(Session.class)
+    .getSessionFactory()
+    .getStatistics();
+
+System.out.println("查詢次數: " + stats.getQueryExecutionCount());
+```
+
+### 深入理解：延遲載入 vs 急切載入
+
+#### 延遲載入（Lazy Loading）原理
+
+**什麼是延遲載入？**
+- 資料不會立即從資料庫載入
+- 只有在真正訪問時才查詢
+- 使用代理（Proxy）物件實現
+
+```java
+@Entity
+public class Notebook {
+    @OneToMany(fetch = FetchType.LAZY)  // 延遲載入
+    private List<Note> notes;
+}
+
+// 使用時
+Notebook notebook = notebookRepository.findById(1).get();
+// 此時執行：SELECT * FROM notebook WHERE id = 1
+// notes 是一個代理物件，還沒有真正從資料庫載入
+
+String title = notebook.getTitle();  // ✅ 不觸發查詢
+
+List<Note> notes = notebook.getNotes();  // ⚡ 現在才查詢！
+// 執行：SELECT * FROM note WHERE notebook_id = 1
+```
+
+**延遲載入的實作機制**：
+
+```
+實際的 Notebook 物件              Hibernate 建立的代理物件
+────────────────────              ──────────────────────
+┌─────────────────┐              ┌─────────────────┐
+│ Notebook        │              │ Notebook$Proxy  │
+├─────────────────┤              ├─────────────────┤
+│ id = 1          │◄─────────────│ target = null   │
+│ title = "Java"  │              │                 │
+│ notes = ???     │              │ getNotes() {    │
+└─────────────────┘              │   if (target==null) {
+                                 │     // 查詢資料庫
+                                 │     target = loadFromDB()
+                                 │   }
+                                 │   return target.getNotes()
+                                 │ }                 │
+                                 └─────────────────┘
+```
+
+#### LazyInitializationException 問題
+
+**常見錯誤**：
+```java
+@Transactional
+public Notebook getNotebook(Integer id) {
+    return notebookRepository.findById(id).get();
+}  // ⚠️ Transaction 結束，Session 關閉
+
+// Controller 中
+Notebook notebook = notebookService.getNotebook(1);
+List<Note> notes = notebook.getNotes();
+// ❌ LazyInitializationException: Session 已關閉，無法載入！
+```
+
+**解決方案**：
+
+```java
+// 方案 1：在 Service 方法內存取
+@Transactional
+public NotebookDTO getNotebookWithNotes(Integer id) {
+    Notebook notebook = notebookRepository.findById(id).get();
+    List<Note> notes = notebook.getNotes();  // ✅ Session 還開著
+    return new NotebookDTO(notebook, notes);
+}
+
+// 方案 2：使用 JOIN FETCH
+@Query("SELECT n FROM Notebook n JOIN FETCH n.notes WHERE n.id = :id")
+Notebook findByIdWithNotes(@Param("id") Integer id);
+
+// 方案 3：Open Session In View（不推薦用於生產環境）
+spring:
+  jpa:
+    open-in-view: true  # Session 保持到 View 層
+```
+
+#### 急切載入（Eager Loading）
+
+```java
+@Entity
+public class Note {
+    @ManyToOne(fetch = FetchType.EAGER)  // 急切載入（預設）
+    private User creator;
+}
+
+// 查詢 Note 時，自動載入 creator
+Note note = noteRepository.findById(1).get();
+// 執行：
+// SELECT * FROM note WHERE id = 1
+// SELECT * FROM user WHERE id = note.creator_id  -- 自動執行
+```
+
+**預設的 Fetch 策略**：
+
+| 關聯類型 | 預設策略 | 原因 |
+|---------|---------|------|
+| `@ManyToOne` | EAGER | 通常需要父實體資訊 |
+| `@OneToOne` | EAGER | 一對一關係緊密 |
+| `@OneToMany` | LAZY | 集合可能很大 |
+| `@ManyToMany` | LAZY | 集合可能很大 |
 
 **建議**：
-- 預設使用 LAZY
-- 需要時使用 JOIN FETCH 或 EntityGraph
+- ✅ 預設使用 LAZY（避免不必要的查詢）
+- ✅ 需要時使用 JOIN FETCH 或 EntityGraph
+- ❌ 避免濫用 EAGER（可能造成效能問題）
+
+```java
+// ❌ 不好：所有關聯都用 EAGER
+@Entity
+public class Notebook {
+    @OneToMany(fetch = FetchType.EAGER)
+    private List<Note> notes;  // 可能有 1000+ 筆
+
+    @OneToMany(fetch = FetchType.EAGER)
+    private List<Subscription> subscriptions;  // 又載入更多
+}
+// 結果：查詢 1 個 Notebook，可能載入數千筆資料！
+
+// ✅ 好：預設 LAZY，按需載入
+@Entity
+public class Notebook {
+    @OneToMany(fetch = FetchType.LAZY)
+    private List<Note> notes;
+
+    @OneToMany(fetch = FetchType.LAZY)
+    private List<Subscription> subscriptions;
+}
+
+// 使用時明確指定要載入什麼
+@Query("SELECT n FROM Notebook n JOIN FETCH n.notes WHERE n.id = :id")
+Notebook findByIdWithNotes(@Param("id") Integer id);
+```
 
 ### 批次操作
 
-```java
-// 批次插入
-List<Note> notes = createManyNotes();
-noteRepository.saveAll(notes);  // 比逐個 save() 更有效率
+#### 為什麼需要批次操作？
 
-// 配置批次大小
+**不好的做法**：
+```java
+// 逐個儲存 - 產生 1000 個 INSERT 語句
+List<Note> notes = createManyNotes(1000);
+for (Note note : notes) {
+    noteRepository.save(note);  // 每次都訪問資料庫
+}
+// 執行時間：假設每次 10ms，總共 10 秒
+```
+
+**好的做法**：
+```java
+// 批次儲存 - Hibernate 會優化為批次 INSERT
+List<Note> notes = createManyNotes(1000);
+noteRepository.saveAll(notes);
+// 執行時間：可能只需要 1-2 秒
+```
+
+#### 配置批次大小
+
+```yaml
+# application.yml
 spring:
   jpa:
     properties:
       hibernate:
-        jdbc.batch_size: 20
+        jdbc:
+          batch_size: 20  # 每批次 20 筆
+        order_inserts: true  # 排序 INSERT 語句
+        order_updates: true  # 排序 UPDATE 語句
+```
+
+**實際執行的 SQL**：
+```sql
+-- 不使用批次（1000 個語句）
+INSERT INTO note (title, details) VALUES ('Note 1', 'Details 1');
+INSERT INTO note (title, details) VALUES ('Note 2', 'Details 2');
+... 998 more ...
+
+-- 使用批次（50 個語句，每次 20 筆）
+INSERT INTO note (title, details) VALUES
+  ('Note 1', 'Details 1'),
+  ('Note 2', 'Details 2'),
+  ...
+  ('Note 20', 'Details 20');
+-- 重複 50 次
+```
+
+#### 批次操作的最佳實踐
+
+```java
+@Service
+public class BulkNoteService {
+
+    @Autowired private EntityManager entityManager;
+
+    @Transactional
+    public void saveManyNotes(List<Note> notes) {
+        int batchSize = 20;
+
+        for (int i = 0; i < notes.size(); i++) {
+            entityManager.persist(notes.get(i));
+
+            // 每 20 筆執行一次
+            if (i > 0 && i % batchSize == 0) {
+                entityManager.flush();    // 執行 SQL
+                entityManager.clear();    // 清空一級快取
+            }
+        }
+
+        entityManager.flush();  // 處理剩餘的
+        entityManager.clear();
+    }
+}
 ```
 
 ## 3.7 實際範例：完整的資料層設計

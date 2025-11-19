@@ -137,6 +137,309 @@ void testController() {
 }
 ```
 
+### 深入理解：IoC 容器的工作原理
+
+#### 什麼是 IoC（控制反轉）？
+
+**傳統的控制流程**：
+```java
+// 你的程式碼控制一切
+public class TraditionalApp {
+    public static void main(String[] args) {
+        // 你決定何時建立物件
+        Database db = new MySQLDatabase();
+        UserRepository repo = new UserRepository(db);
+        UserService service = new UserService(repo);
+        UserController controller = new UserController(service);
+
+        // 你決定何時呼叫方法
+        controller.getUser(123);
+    }
+}
+```
+
+**IoC（控制反轉）**：
+```java
+// Spring 容器控制物件的建立和生命週期
+@SpringBootApplication
+public class SpringApp {
+    public static void main(String[] args) {
+        // Spring 容器接管控制權
+        SpringApplication.run(SpringApp.class, args);
+        // Spring 自動：
+        // 1. 掃描所有標註的類別
+        // 2. 建立物件實例
+        // 3. 注入依賴
+        // 4. 管理生命週期
+    }
+}
+```
+
+**為什麼叫「反轉」？**
+- **傳統方式**：你的程式碼呼叫框架 → 你控制
+- **IoC 方式**：框架呼叫你的程式碼 → 框架控制（控制權反轉）
+
+#### Spring IoC 容器的運作過程
+
+讓我們深入了解 Spring 容器啟動時發生的事情：
+
+```
+1. 應用程式啟動
+   ↓
+2. 掃描階段（Component Scanning）
+   - 掃描 @Component, @Service, @Repository, @Controller
+   - 建立 BeanDefinition（Bean 的定義資訊）
+   ↓
+3. Bean 實例化（Instantiation）
+   - 根據 BeanDefinition 建立實際物件
+   - 解決依賴關係（誰需要誰）
+   ↓
+4. 依賴注入（Dependency Injection）
+   - 將依賴注入到需要的 Bean 中
+   - 處理循環依賴
+   ↓
+5. 初始化（Initialization）
+   - 呼叫 @PostConstruct 方法
+   - 執行初始化回呼
+   ↓
+6. Bean 就緒，可以使用
+   ↓
+7. 應用程式關閉時
+   - 呼叫 @PreDestroy 方法
+   - 清理資源
+```
+
+#### 實際範例：Spring 如何建立和注入 Bean
+
+**步驟 1：掃描和註冊**
+
+```java
+// Spring 掃描到這個類別
+@Service  // ← Spring: "發現一個需要管理的 Bean"
+public class NoteService {
+    private final NoteRepository noteRepository;
+
+    public NoteService(NoteRepository noteRepository) {
+        this.noteRepository = noteRepository;
+    }
+}
+
+// Spring 內部的動作（簡化版）：
+// beanFactory.registerBeanDefinition("noteService",
+//     new BeanDefinition(NoteService.class,
+//                       dependencies: [NoteRepository.class]));
+```
+
+**步驟 2：解析依賴關係**
+
+```java
+// Spring 分析：
+// noteService 需要 noteRepository
+// noteRepository 需要 EntityManager
+// EntityManager 由 Spring Data JPA 自動配置提供
+
+// 建立順序：
+// EntityManager → NoteRepository → NoteService
+```
+
+**步驟 3：實例化和注入**
+
+```java
+// Spring 的內部邏輯（簡化版）：
+
+// 1. 建立 EntityManager（由 Spring Boot 自動配置）
+EntityManager em = createEntityManager();
+
+// 2. 建立 NoteRepository（Spring Data JPA 代理）
+NoteRepository repo = createRepositoryProxy(NoteRepository.class, em);
+
+// 3. 建立 NoteService
+NoteService service = new NoteService(repo);  // 注入依賴
+
+// 4. 存入容器
+beanFactory.put("noteService", service);
+```
+
+#### Bean 的作用域如何運作
+
+```java
+// Singleton（預設）- 整個應用程式共用一個實例
+@Service  // 預設是 singleton
+public class NoteService {
+    // Spring 容器中只有一個 NoteService 實例
+    // 所有人拿到的都是同一個
+}
+
+// Request Scope - 每個 HTTP 請求一個實例
+@Component
+@RequestScope
+public class CurrentUserFetcher {
+    // 每個 HTTP 請求都會建立新實例
+    // 請求結束後銷毀
+}
+
+// Session Scope - 每個使用者會話一個實例
+@RestController
+@SessionScope
+public class NoteController {
+    private final UserModel currentUser;
+
+    // 同一個使用者的所有請求共用這個 Controller 實例
+    // currentUser 在整個會話期間保持不變
+}
+```
+
+**作用域運作原理**：
+
+```java
+// Spring 內部使用 Proxy（代理）實現作用域
+
+// 對於 @RequestScope 的 Bean：
+public class RequestScopedBeanProxy {
+    public Object getBean() {
+        // 從當前 HTTP 請求中取得或建立 Bean
+        HttpServletRequest request = getCurrentRequest();
+        Object bean = request.getAttribute("beanName");
+        if (bean == null) {
+            bean = createNewBean();
+            request.setAttribute("beanName", bean);
+        }
+        return bean;
+    }
+}
+```
+
+#### 循環依賴問題與解決
+
+**什麼是循環依賴？**
+
+```java
+// A 需要 B
+@Service
+public class ServiceA {
+    private final ServiceB serviceB;
+
+    public ServiceA(ServiceB serviceB) {
+        this.serviceB = serviceB;
+    }
+}
+
+// B 需要 A - 形成循環！
+@Service
+public class ServiceB {
+    private final ServiceA serviceA;
+
+    public ServiceB(ServiceA serviceA) {  // 無法解決！
+        this.serviceA = serviceA;
+    }
+}
+```
+
+**Spring 的解決方法**（僅適用於 setter 注入）：
+
+```java
+// 使用 setter 注入可以打破循環
+@Service
+public class ServiceA {
+    private ServiceB serviceB;
+
+    @Autowired  // setter 注入
+    public void setServiceB(ServiceB serviceB) {
+        this.serviceB = serviceB;
+    }
+}
+
+// Spring 的處理流程：
+// 1. 建立 ServiceA 半成品（未注入依賴）
+// 2. 建立 ServiceB 半成品
+// 3. 將 ServiceA 注入到 ServiceB
+// 4. 將 ServiceB 注入到 ServiceA
+// 5. 兩個 Bean 都完成
+```
+
+**最佳實踐**：避免循環依賴
+- 重新設計類別職責
+- 使用事件機制解耦
+- 引入中介層
+
+#### 實用技巧：查看 Spring 容器中的所有 Bean
+
+```java
+@SpringBootApplication
+public class DoughnutApplication {
+    public static void main(String[] args) {
+        ConfigurableApplicationContext context =
+            SpringApplication.run(DoughnutApplication.class, args);
+
+        // 列出所有 Bean
+        String[] beanNames = context.getBeanDefinitionNames();
+        System.out.println("Spring 容器中的 Bean 總數：" + beanNames.length);
+
+        // 印出 Bean 名稱
+        for (String beanName : beanNames) {
+            System.out.println(beanName);
+        }
+
+        // 取得特定 Bean
+        NoteService noteService = context.getBean(NoteService.class);
+    }
+}
+```
+
+#### 常見疑問解答
+
+**Q: Spring 怎麼知道要掃描哪些套件？**
+
+A: 預設從 `@SpringBootApplication` 所在的套件開始掃描所有子套件。
+
+```java
+package com.odde.doughnut;  // 基礎套件
+
+@SpringBootApplication  // 會掃描 com.odde.doughnut 下的所有子套件
+public class DoughnutApplication {
+}
+```
+
+**Q: 如果有兩個相同類型的 Bean 怎麼辦？**
+
+A: 使用 `@Qualifier` 或 `@Primary` 指定。
+
+```java
+@Service
+@Primary  // 預設使用這個
+public class DefaultEmailService implements EmailService {
+}
+
+@Service
+@Qualifier("gmail")  // 需要時明確指定
+public class GmailService implements EmailService {
+}
+
+// 使用
+public class UserService {
+    private final EmailService emailService;
+
+    public UserService(@Qualifier("gmail") EmailService emailService) {
+        this.emailService = emailService;  // 注入 GmailService
+    }
+}
+```
+
+**Q: Bean 的建立時機是什麼時候？**
+
+A:
+- **Singleton Bean**：應用程式啟動時建立（預設）
+- **Lazy Bean**：第一次使用時才建立
+- **Prototype Bean**：每次注入時都建立新的
+
+```java
+@Service
+@Lazy  // 延遲初始化，需要時才建立
+public class HeavyService {
+    // 啟動時不會建立，第一次使用才建立
+}
+```
+
 ## 2.3 Spring 註解詳解
 
 ### 元件註解（Component Annotations）

@@ -116,6 +116,302 @@
 - **資料庫遷移**：118 個 Flyway 遷移檔案
 - **API 端點**：80+ 個控制器
 
+## 📋 學習前置知識
+
+### 必備知識
+
+在開始學習本指南之前，建議您具備以下基礎知識：
+
+1. **Java 基礎** ⭐⭐⭐ (必須)
+   - 物件導向程式設計 (OOP)
+   - 類別、介面、繼承
+   - 泛型 (Generics)
+   - 集合框架 (Collections)
+   - Lambda 表達式
+   - Stream API
+
+2. **HTTP 協定基礎** ⭐⭐ (重要)
+   - GET、POST、PUT、DELETE 方法
+   - 狀態碼 (200, 404, 500 等)
+   - Header 和 Body
+   - Cookie 和 Session
+
+3. **資料庫基礎** ⭐⭐ (重要)
+   - SQL 查詢語法 (SELECT, INSERT, UPDATE, DELETE)
+   - 資料表關聯 (JOIN)
+   - 主鍵和外鍵概念
+
+4. **Git 版本控制** ⭐ (建議)
+   - 基本 Git 操作
+   - 分支和合併概念
+
+### 建議具備（但非必須）
+
+- Maven 或 Gradle 建構工具基礎
+- JSON 格式理解
+- RESTful API 概念
+- Linux 基本指令
+
+### 學習時間估算
+
+根據不同背景，預估學習時間：
+
+| 背景 | 預估時間 | 建議學習方式 |
+|------|---------|------------|
+| Java 初學者 | 4-6 週 | 跟著範例逐步實作，每章至少練習 2-3 次 |
+| 有 Java 基礎 | 2-3 週 | 重點學習 Spring Boot 和設計模式章節 |
+| 有 Web 開發經驗 | 1-2 週 | 快速瀏覽基礎，深入研究進階主題 |
+| 資深開發者 | 3-5 天 | 作為參考手冊，學習特定技術實作 |
+
+## 🛠️ 環境設置指南
+
+### 必要軟體安裝
+
+1. **Java Development Kit (JDK)**
+   ```bash
+   # 檢查版本（需要 Java 17 或以上）
+   java -version
+
+   # 推薦使用 SDKMAN 管理 Java 版本
+   curl -s "https://get.sdkman.io" | bash
+   sdk install java 24-open
+   ```
+
+2. **Gradle 或 Maven**
+   ```bash
+   # 專案使用 Gradle
+   gradle -version
+
+   # 或使用專案內建的 Gradle Wrapper
+   ./gradlew -version
+   ```
+
+3. **MySQL**
+   ```bash
+   # 安裝 MySQL（推薦使用 Docker）
+   docker run -d \
+     --name mysql-doughnut \
+     -e MYSQL_ROOT_PASSWORD=root \
+     -e MYSQL_DATABASE=doughnut_test \
+     -p 3306:3306 \
+     mysql:9.4.0
+   ```
+
+4. **IDE 選擇**
+   - **IntelliJ IDEA** (強烈推薦)
+     - Ultimate 版本有完整的 Spring Boot 支援
+     - Community 版本也可使用，但功能較少
+   - **Visual Studio Code**
+     - 需安裝 Java Extension Pack
+     - Spring Boot Extension Pack
+   - **Eclipse**
+     - 需安裝 Spring Tools 4
+
+### 專案執行步驟
+
+```bash
+# 1. Clone 專案
+git clone https://github.com/your-repo/doughnut.git
+cd doughnut/backend
+
+# 2. 配置資料庫連線（編輯 application.yml）
+# 或設定環境變數
+export DB_URL=jdbc:mysql://localhost:3306/doughnut_test
+export DB_USER=root
+export DB_PASSWORD=root
+
+# 3. 執行資料庫遷移
+./gradlew migrateTestDB -Dspring.profiles.active=test
+
+# 4. 執行測試
+./gradlew test
+
+# 5. 啟動應用程式
+./gradlew bootRun
+
+# 6. 存取應用程式
+# http://localhost:8081
+```
+
+### 開發環境優化
+
+**IntelliJ IDEA 設定建議**：
+1. 啟用 Lombok 外掛程式
+2. 設定 Code Style 為 Google Java Style
+3. 啟用自動 import 優化
+4. 配置 Spring Boot Run Configuration
+
+**VS Code 設定建議**：
+```json
+{
+  "java.configuration.updateBuildConfiguration": "automatic",
+  "java.compile.nullAnalysis.mode": "automatic",
+  "spring-boot.ls.java.home": "/path/to/java/24"
+}
+```
+
+## ❓ 常見問題 FAQ
+
+### Q1: 我是完全的 Java 初學者，可以直接學習這個專案嗎？
+
+**A**: 不建議。本指南假設您已具備 Java 基礎知識。建議先學習：
+- Java 基礎語法（1-2 週）
+- 物件導向概念（1 週）
+- 集合框架和泛型（1 週）
+- 然後再開始本課程
+
+推薦資源：
+- [Oracle Java Tutorials](https://docs.oracle.com/javase/tutorial/)
+- [Java 程式設計入門](https://openhome.cc/Gossip/Java/)
+
+### Q2: 為什麼專案使用這麼新的 Java 24 版本？實際工作是否適用？
+
+**A**:
+- **學習目的**：展示最新的 Java 特性（Record、Pattern Matching、Switch 表達式）
+- **實際工作**：目前企業多使用 Java 11 或 Java 17 (LTS 版本)
+- **遷移**：本專案的程式碼可以相容 Java 17，只需調整少數語法
+
+### Q3: 我不會前端，可以只學習後端部分嗎？
+
+**A**: 可以！本指南專注於後端開發：
+- 所有範例都是後端 API
+- 可以使用 Postman 或 curl 測試 API
+- 不需要前端知識即可學習
+
+### Q4: Spring Boot 和 Spring Framework 有什麼差別？
+
+**A**:
+- **Spring Framework**：完整的企業級框架，需要大量配置
+- **Spring Boot**：基於 Spring Framework，提供：
+  - 自動配置
+  - 內嵌伺服器
+  - 快速開發體驗
+- **關係**：Spring Boot = Spring Framework + 自動配置 + 約定優於配置
+
+### Q5: 學完這個指南後，我能獨立開發專案嗎？
+
+**A**: 能掌握 80% 的企業級後端開發技能：
+- ✅ 能設計和實作 RESTful API
+- ✅ 能處理資料庫操作
+- ✅ 能撰寫測試
+- ✅ 能應用設計模式
+- ⚠️ 需額外學習：部署、效能優化、微服務架構
+
+### Q6: 測試真的那麼重要嗎？可以跳過嗎？
+
+**A**: **不建議跳過**。原因：
+- 測試是專業開發的基本要求
+- 重構時需要測試保證功能正確
+- 面試時會被問到測試知識
+- 本專案 60% 是整合測試，展示最佳實踐
+
+### Q7: 如果遇到錯誤或不理解的地方怎麼辦？
+
+**A**: 建議步驟：
+1. 仔細閱讀錯誤訊息
+2. 查看文檔中的相關章節
+3. 使用 IDE 的除錯功能
+4. 搜尋 Stack Overflow
+5. 查閱 Spring Boot 官方文檔
+6. 在專案 Issues 提問
+
+## 📚 推薦學習資源
+
+### 官方文檔
+
+1. **Spring Boot 官方文檔** ⭐⭐⭐
+   - [Spring Boot Reference](https://docs.spring.io/spring-boot/docs/current/reference/html/)
+   - 最權威的資料來源
+
+2. **Spring Framework 文檔**
+   - [Spring Framework Documentation](https://docs.spring.io/spring-framework/docs/current/reference/html/)
+
+3. **JPA 規範**
+   - [Jakarta Persistence](https://jakarta.ee/specifications/persistence/)
+
+### 線上課程
+
+1. **Spring Boot 基礎**
+   - [Spring Boot Tutorial - 保哥](https://www.youtube.com/user/DoggyP00)（繁體中文）
+   - [Spring Boot Full Course - Amigoscode](https://www.youtube.com/c/amigoscode)（英文）
+
+2. **測試驅動開發**
+   - [Test Driven Development - 91 哥](https://www.youtube.com/c/91agile)（繁體中文）
+
+### 推薦書籍
+
+1. **Spring in Action (第 6 版)**
+   - 適合：初學者到中級
+   - 內容：Spring Boot 完整介紹
+
+2. **Effective Java (第 3 版)**
+   - 作者：Joshua Bloch
+   - 內容：Java 最佳實踐
+
+3. **Clean Code**
+   - 作者：Robert C. Martin
+   - 內容：程式碼品質和設計原則
+
+### 實用工具
+
+1. **線上 API 測試**
+   - [Postman](https://www.postman.com/)
+   - [Insomnia](https://insomnia.rest/)
+
+2. **資料庫工具**
+   - [DBeaver](https://dbeaver.io/) - 通用資料庫工具
+   - [MySQL Workbench](https://www.mysql.com/products/workbench/) - MySQL 專用
+
+3. **Git 學習**
+   - [Learn Git Branching](https://learngitbranching.js.org/) - 互動式教學
+   - [Git 教學 - 高見龍](https://gitbook.tw/) - 繁體中文教學
+
+### 社群資源
+
+1. **Stack Overflow**
+   - 標籤：`spring-boot`, `jpa`, `spring-data-jpa`
+
+2. **GitHub**
+   - 搜尋相關專案學習實際案例
+
+3. **Reddit**
+   - r/java
+   - r/SpringBoot
+
+## 💭 學習心態建議
+
+### 不要被嚇到
+
+- 看到 30,000 行程式碼很正常會覺得壓力大
+- **記住**：沒有人要求你一次全部看完
+- 專注於理解概念，而非記憶程式碼
+
+### 循序漸進
+
+```
+第一次閱讀：理解整體架構
+    ↓
+第二次閱讀：深入關鍵章節，實際操作
+    ↓
+第三次閱讀：思考為什麼這樣設計
+    ↓
+實際應用：建立自己的專案
+```
+
+### 主動學習
+
+- ✅ 修改範例程式碼，觀察結果
+- ✅ 嘗試實作類似功能
+- ✅ 解釋概念給其他人聽
+- ❌ 只是被動閱讀
+
+### 建立學習筆記
+
+建議使用：
+- Notion / Obsidian 做筆記
+- 畫架構圖加深理解
+- 記錄遇到的問題和解決方法
+
 ## 🔍 關鍵特色
 
 本專案展現了以下企業級開發最佳實踐：
